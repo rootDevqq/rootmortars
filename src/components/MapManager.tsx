@@ -207,7 +207,7 @@ export function MapManager() {
             <div>
               <label className="field-label">Название (EN)</label>
               <input
-                className="input-sm" placeholder="Faschivka"
+                className="input-sm" placeholder="Krynki"
                 value={form.names?.en ?? ''}
                 onChange={e => setForm(f => ({ ...f, names: { ru: f.names?.ru ?? '', en: e.target.value } }))}
               />

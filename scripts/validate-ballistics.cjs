@@ -178,6 +178,42 @@ for (const aliasId of ['M107 Airburst', 'M116 Smoke', 'M485A2 Illumination']) {
   assert(m777?.ammoAliases?.some(alias => alias.id === aliasId && alias.sourceId === 'M107 HE'), `M777: missing ${aliasId} alias`);
 }
 
+const tfBm21 = weapons.weaponSystems.find(item => item.id === 'TF_BM21');
+assert(Boolean(tfBm21), 'TF_BM21: server BM-21 missing');
+if (tfBm21) {
+  assert(tfBm21.milSystem?.milsPerCircle === 6000, 'TF_BM21: must use 6000 mils (MILS_WP, as the mod HUD)');
+  assert(tfBm21.projectileTypes.length === 12, 'TF_BM21: expected 4 rockets × 3 brake-ring variants');
+  for (const level of [1, 2, 3]) {
+    assert(Boolean(tfBm21.chargeLabels?.[String(level)]), `TF_BM21: missing label for ring ${level}`);
+  }
+  for (const projectile of tfBm21.projectileTypes) {
+    assert(projectile.variant === 'low_angle', `${projectile.id}: BM-21 turret is limited to 46.3°, low angle only`);
+    const table = projectile.ballisticTable;
+    for (let i = 1; i < table.length; i += 1) {
+      assert(table[i].elevation > table[i - 1].elevation, `${projectile.id}: elevation not increasing at ${table[i].range}`);
+    }
+    assert(table.at(-1).elevation <= 46.3 * 6000 / 360, `${projectile.id}: exceeds turret elevation limit`);
+    assert(table.every(row => row.angleOfImpact > 0), `${projectile.id}: missing impact angle`);
+
+    // Stand-measured direction and wind effects (docs/bm21-stand)
+    const ae = projectile.azimuthEffect;
+    assert(ae && ae.azimuths[0] === 0 && ae.azimuths.at(-1) === 90, `${projectile.id}: azimuth effect grid missing`);
+    if (ae) {
+      assert(ae.dRange.length === ae.elevations.length && ae.dRange.every(r => r.length === ae.azimuths.length && r[0] === 0),
+        `${projectile.id}: azimuth effect grid shape`);
+    }
+    const we = projectile.windEffect;
+    assert(we && we.headings[0] === 0 && we.headings.at(-1) === 180 && we.windTo.length === 8, `${projectile.id}: wind effect grid missing`);
+    if (we) {
+      for (const key of ['along1', 'along2', 'cross1', 'cross2']) {
+        assert(we[key].length === we.elevations.length
+          && we[key].every(e => e.length === we.headings.length && e.every(h => h.length === we.windTo.length && h.every(Number.isFinite))),
+          `${projectile.id}: wind effect ${key} shape`);
+      }
+    }
+  }
+}
+
 if (errors.length) {
   console.error(`Ballistic data validation failed (${errors.length}):`);
   for (const error of errors) console.error(`- ${error}`);

@@ -1,6 +1,6 @@
 import { useAppStore } from '../store/appStore';
-import { getMilsPerCircle, formatMils, formatTof } from '../utils/ballistics';
-import type { FireSolution } from '../types';
+import { getMilsPerCircle, formatMils, formatTof, getChargeName, formatCharge } from '../utils/ballistics';
+import type { FireSolution, WeaponSystem } from '../types';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -99,7 +99,7 @@ function CopyBtn({ text }: { text: string }) {
 
 // ─── Build copy text ──────────────────────────────────────────────────────────
 
-function buildCopyText(sol: FireSolution, mils: number, isMortar: boolean): string {
+function buildCopyText(sol: FireSolution, mils: number, isMortar: boolean, weapon?: WeaponSystem): string {
   const parts: string[] = [`Dist: ${Math.round(sol.distance)} м`];
   if (isMortar) {
     parts.unshift(`Az: ${formatMils(sol.azimuthMils, mils)} mil`);
@@ -108,7 +108,7 @@ function buildCopyText(sol: FireSolution, mils: number, isMortar: boolean): stri
     if (sol.tof != null) parts.push(`TOF: ${sol.tof.toFixed(1)} с`);
     if (sol.windAzDelta !== undefined) parts.push(`ΔAz(ветер): ${sol.windAzDelta > 0 ? '+' : ''}${sol.windAzDelta} mil`);
   } else {
-    if (sol.chargeLevel !== undefined) parts.push(`Заряд: ${sol.chargeLevel}`);
+    if (sol.chargeLevel !== undefined) parts.push(`${getChargeName(weapon)}: ${formatCharge(weapon, sol.chargeLevel)}`);
     if (sol.elevationLow !== undefined) {
       const az = formatMils(sol.azimuthMilsLow ?? sol.azimuthMils, mils);
       parts.push(`LOW az ${az} / возв ${sol.elevationLow}`
@@ -304,13 +304,16 @@ export function FireResult() {
   }
 
   // OK
-  const copyText = buildCopyText(fireSolution, mils, isMortar);
+  const copyText = buildCopyText(fireSolution, mils, isMortar, weapon);
 
   // Howitzer: wind splits LOW/HIGH azimuth — show each trajectory's own bearing.
-  const perAngleAz = !isMortar
-    && fireSolution.azimuthMilsLow  != null
-    && fireSolution.azimuthMilsHigh != null
-    && fireSolution.azimuthMilsLow !== fireSolution.azimuthMilsHigh;
+  // Single-arc weapons (BM-21) also need it once wind moves the bearing off base.
+  const lowAz  = fireSolution.elevationLow  !== undefined ? fireSolution.azimuthMilsLow  : undefined;
+  const highAz = fireSolution.elevationHigh !== undefined ? fireSolution.azimuthMilsHigh : undefined;
+  const perAngleAz = !isMortar && (
+    (lowAz != null && highAz != null && lowAz !== highAz)
+    || (lowAz != null && highAz == null && lowAz !== fireSolution.azimuthMils)
+    || (highAz != null && lowAz == null && highAz !== fireSolution.azimuthMils));
   const howWind = !isMortar && (
     fireSolution.windAzDeltaLow    != null || fireSolution.windRangeDeltaLow  != null ||
     fireSolution.windAzDeltaHigh   != null || fireSolution.windRangeDeltaHigh != null);
@@ -357,9 +360,9 @@ export function FireResult() {
             </div>
             {!isMortar && fireSolution.chargeLevel !== undefined && (
               <div className="sol-block">
-                <span className="sol-label" style={{ color: '#c084fc' }}>Заряд</span>
+                <span className="sol-label" style={{ color: '#c084fc' }}>{getChargeName(weapon)}</span>
                 <span className="sol-value-sm" style={{ color: '#c084fc' }}>
-                  {fireSolution.chargeLevel}
+                  {formatCharge(weapon, fireSolution.chargeLevel)}
                 </span>
               </div>
             )}

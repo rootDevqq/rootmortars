@@ -5,6 +5,7 @@ import {
   formatMils,
   getMilsPerCircle,
   getHowitzerAmmoGroups,
+  formatCharge,
 } from '../utils/ballistics';
 import type { FireSolution } from '../types';
 
@@ -454,7 +455,7 @@ export function AreaFire() {
                     <th style={{ ...thStyle, textAlign: 'right' }}>АЗ (mil)</th>
                     <th style={{ ...thStyle, textAlign: 'right', color: elevColor }}>ВОЗВ</th>
                     {showCharge && (
-                      <th style={{ ...thStyle, textAlign: 'right', color: '#c084fc' }}>ЗАР</th>
+                      <th style={{ ...thStyle, textAlign: 'right', color: '#c084fc' }}>{isMortar ? 'ЗАР' : (weapon?.chargeName ?? 'ЗАР')}</th>
                     )}
                     <th style={{ ...thStyle, textAlign: 'right' }}>ДИСТ</th>
                   </tr>
@@ -481,7 +482,7 @@ export function AreaFire() {
                         </td>
                         {showCharge && (
                           <td style={{ ...tdStyle, textAlign: 'right', color: ok ? '#c084fc' : '#334155' }}>
-                            {ok && sol && sol.chargeLevel !== undefined ? sol.chargeLevel : '—'}
+                            {ok && sol && sol.chargeLevel !== undefined ? (isMortar ? sol.chargeLevel : formatCharge(weapon, sol.chargeLevel)) : '—'}
                           </td>
                         )}
                         <td style={{ ...tdStyle, textAlign: 'right', color: '#64748b' }}>

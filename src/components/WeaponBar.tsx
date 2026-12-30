@@ -1,5 +1,8 @@
 import { useAppStore } from '../store/appStore';
-import { getHowitzerAmmoGroups, getMilsPerCircle, getMaxRange } from '../utils/ballistics';
+import {
+  getHowitzerAmmoGroups, getMilsPerCircle, getMaxRange,
+  getChargeName, formatCharge, getChargeTitle,
+} from '../utils/ballistics';
 
 function chargeBtnStyle(active: boolean): React.CSSProperties {
   return {
@@ -120,14 +123,16 @@ export function WeaponBar() {
         </div>
       )}
 
-      {/* Charge selector (howitzers with powder charges — M777) */}
+      {/* Charge selector (M777 powder charges, BM-21 brake rings) */}
       {chargeLevels.length > 0 && (
         <div className="flex items-center gap-1.5">
-          <span className="field-label mb-0 whitespace-nowrap">Заряд</span>
+          <span className="field-label mb-0 whitespace-nowrap">{getChargeName(weapon)}</span>
           <div style={{ display: 'flex', gap: 3, alignItems: 'center' }}>
             <button
               onClick={() => setHowitzerCharge('auto')}
-              title="Авто — минимальный достающий заряд"
+              title={weapon?.chargeLabels
+                ? 'Авто — самое короткое достающее (наибольший угол)'
+                : 'Авто — минимальный достающий заряд'}
               style={chargeBtnStyle(howitzerCharge === 'auto')}
             >
               АВТО
@@ -136,10 +141,10 @@ export function WeaponBar() {
               <button
                 key={c}
                 onClick={() => setHowitzerCharge(c)}
-                title={`Принудительно заряд ${c}`}
+                title={`Принудительно: ${getChargeTitle(weapon, c)}`}
                 style={chargeBtnStyle(howitzerCharge === c)}
               >
-                {c}
+                {formatCharge(weapon, c)}
               </button>
             ))}
           </div>

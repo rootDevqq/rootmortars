@@ -9,6 +9,8 @@ import type {
   ProjectileType,
   Charge,
   RangeTableEntry,
+  AzimuthEffect,
+  WindEffect,
   WindDatabase,
   WindCharge,
 } from '../types';
@@ -160,6 +162,21 @@ export function getHowitzerAmmoGroups(weapon: WeaponSystem): HowitzerAmmoGroup[]
   return groups;
 }
 
+// ─── Charge display names (M777 "3", BM-21 brake ring "МТК") ─────────────────
+
+export function getChargeName(weapon: WeaponSystem | undefined): string {
+  return weapon?.chargeName ?? 'Заряд';
+}
+
+export function formatCharge(weapon: WeaponSystem | undefined, level: number | undefined): string {
+  if (level === undefined) return '—';
+  return weapon?.chargeLabels?.[String(level)] ?? String(level);
+}
+
+export function getChargeTitle(weapon: WeaponSystem | undefined, level: number): string {
+  return weapon?.chargeTitles?.[String(level)] ?? `${getChargeName(weapon)} ${formatCharge(weapon, level)}`;
+}
+
 // ─── Pick lowest howitzer charge that can reach the target ───────────────────
 // Mirrors the mortar "lowest viable charge" rule: steeper arc, tighter dispersion.
 
@@ -206,28 +223,26 @@ function interpolateWind(table: WindCharge['t'], distance: number): { wc: number
 function interpolateWindFromRangeTable(
   table: RangeTableEntry[],
   distance: number,
-): { wc: number; wl: number } | null {
+): { wc: number; wl: number; wc2: number; wcr: number } | null {
   const sorted = [...table].sort((a, b) => a.range - b.range);
   if (!sorted.length) return null;
+  const pick = (e: RangeTableEntry) => ({
+    wc: e.windCross ?? 0, wl: e.windLong ?? 0, wc2: e.windCross2 ?? 0, wcr: e.windCrossRange ?? 0,
+  });
   const first = sorted[0];
   const last = sorted[sorted.length - 1];
-  if (distance <= first.range) {
-    return { wc: first.windCross ?? 0, wl: first.windLong ?? 0 };
-  }
-  if (distance >= last.range) {
-    return { wc: last.windCross ?? 0, wl: last.windLong ?? 0 };
-  }
+  if (distance <= first.range) return pick(first);
+  if (distance >= last.range) return pick(last);
   for (let i = 0; i < sorted.length - 1; i++) {
     const lo = sorted[i], hi = sorted[i + 1];
     if (lo.range <= distance && distance <= hi.range) {
       const t = (distance - lo.range) / (hi.range - lo.range);
-      const wcLo = lo.windCross ?? 0;
-      const wcHi = hi.windCross ?? 0;
-      const wlLo = lo.windLong ?? 0;
-      const wlHi = hi.windLong ?? 0;
+      const a = pick(lo), b = pick(hi);
       return {
-        wc: wcLo + t * (wcHi - wcLo),
-        wl: wlLo + t * (wlHi - wlLo),
+        wc: a.wc + t * (b.wc - a.wc),
+        wl: a.wl + t * (b.wl - a.wl),
+        wc2: a.wc2 + t * (b.wc2 - a.wc2),
+        wcr: a.wcr + t * (b.wcr - a.wcr),
       };
     }
   }
@@ -305,11 +320,155 @@ function windCorrectionFromTable(
   const relAngleRad = (windDir - azimuthDeg) * (Math.PI / 180);
   const W_head  = windSpeed * Math.cos(relAngleRad);  // + = headwind
   const W_right = windSpeed * Math.sin(relAngleRad);  // + = from right
+  const r = W_right / 10;
 
+  // Optional second-order terms (BM-21 stand data): drift grows slightly faster
+  // than the wind, and a crosswind also shortens the flight (aim further).
   return {
-    azDelta:    Math.round(interp.wc * W_right / 10),
-    rangeDelta: Math.round(interp.wl * W_head  / 10),
+    azDelta:    Math.round(interp.wc * r + interp.wc2 * r * Math.abs(r)),
+    rangeDelta: Math.round(interp.wl * W_head / 10 - interp.wcr * r * r),
     dispersion: 0,
+  };
+}
+
+// ─── Direction-dependent flight (BM-21 rockets) ──────────────────────────────
+// Measured on the server stand: the engine's missile physics loses up to ~0.8°
+// of elevation when the rocket flies along world X (map east-west) and pulls it
+// sideways on the diagonals; shells are not affected. The grid holds the range
+// change and lateral drift vs. a north-south shot.
+
+function azimuthEffectAt(
+  ae: AzimuthEffect,
+  elevDeg: number,
+  foldDeg: number,
+): { dRange: number; cross: number } {
+  const locate = (grid: number[], v: number) => {
+    if (v <= grid[0]) return { i: 0, t: 0 };
+    const last = grid.length - 1;
+    if (v >= grid[last]) return { i: last - 1, t: 1 };
+    let i = 0;
+    while (i < last - 1 && grid[i + 1] < v) i++;
+    return { i, t: (v - grid[i]) / (grid[i + 1] - grid[i]) };
+  };
+  const e = locate(ae.elevations, elevDeg);
+  const a = locate(ae.azimuths, foldDeg);
+  const bilinear = (m: number[][]) => {
+    const r0 = m[e.i][a.i] + a.t * (m[e.i][a.i + 1] - m[e.i][a.i]);
+    const r1 = m[e.i + 1][a.i] + a.t * (m[e.i + 1][a.i + 1] - m[e.i + 1][a.i]);
+    return r0 + e.t * (r1 - r0);
+  };
+  return { dRange: bilinear(ae.dRange), cross: bilinear(ae.cross) };
+}
+
+function windEffectAt(
+  we: WindEffect,
+  elevDeg: number,
+  heading: number,
+  windTo: number,
+  speed: number,
+): { along: number; cross: number } {
+  const locate = (grid: number[], v: number) => {
+    if (v <= grid[0]) return { i: 0, t: 0 };
+    const last = grid.length - 1;
+    if (v >= grid[last]) return { i: last - 1, t: 1 };
+    let i = 0;
+    while (i < last - 1 && grid[i + 1] < v) i++;
+    return { i, t: (v - grid[i]) / (grid[i + 1] - grid[i]) };
+  };
+  const e = locate(we.elevations, elevDeg);
+  const h = locate(we.headings, heading);
+  // Wind direction: the samples (every 360/n degrees) are interpolated with a
+  // trigonometric series — the effect is close to a sine of the direction.
+  const n = we.windTo.length;
+  const theta = windTo * Math.PI / 180;
+  const weights: number[] = [];
+  for (let j = 0; j < n; j++) {
+    const x = theta - 2 * Math.PI * j / n;
+    // Dirichlet-kernel weight for an even number of samples
+    let w = 1;
+    for (let m = 1; m < n / 2; m++) w += 2 * Math.cos(m * x);
+    w += Math.cos((n / 2) * x);
+    weights.push(w / n);
+  }
+  const tri = (m: number[][][]) => {
+    const at = (ei: number, hi: number) => {
+      let v = 0;
+      for (let j = 0; j < n; j++) v += weights[j] * m[ei][hi][j];
+      return v;
+    };
+    const lerpH = (ei: number) => at(ei, h.i) + h.t * (at(ei, h.i + 1) - at(ei, h.i));
+    return lerpH(e.i) + e.t * (lerpH(e.i + 1) - lerpH(e.i));
+  };
+  const k = speed / 10;
+  return {
+    along: tri(we.along1) * k + tri(we.along2) * k * k,
+    cross: tri(we.cross1) * k + tri(we.cross2) * k * k,
+  };
+}
+
+// The missile physics is mirror-symmetric about the world Z axis (x → -x): fold
+// the heading to 0..180° and mirror the wind with it. (No symmetry about X: the
+// stand showed wind along world X acts very differently from wind along Z.)
+function foldHeading(headingDeg: number, windToDeg: number) {
+  const n = (v: number) => ((v % 360) + 360) % 360;
+  const H = n(headingDeg), D = n(windToDeg);
+  if (H <= 180) return { h: H, d: D, side: 1 };
+  return { h: 360 - H, d: n(360 - D), side: -1 };
+}
+
+export interface RocketSolution {
+  interp: NonNullable<ReturnType<typeof interpolateTable>>;
+  azDelta: number;          // total azimuth correction, mils
+  windAzDelta?: number;     // wind part, mils
+  windRangeDelta?: number;  // wind part, m (+ = aim further)
+}
+
+// BM-21 rockets: pick the table elevation whose real flight (in this map
+// direction, in this wind) lands on the target, and turn off the sideways drift.
+function solveRocket(
+  pt: ProjectileType,
+  azimuthDeg: number,
+  distance: number,
+  mils: number,
+  wind?: { speed: number; dir: number },
+): RocketSolution | null {
+  const ae = pt.azimuthEffect;
+  if (!ae) return null;
+  const we = pt.windEffect;
+  const windOn = !!we && !!wind && wind.speed > 0;
+  // wind.dir is where the wind blows FROM; the stand grid uses where it blows TO
+  const f = foldHeading(azimuthDeg, windOn ? wind!.dir + 180 : 0);
+  // calm effect: symmetric about both world axes → fold to 0..90°
+  let calmFold = ((azimuthDeg % 180) + 180) % 180;
+  let calmSide = 1;
+  if (calmFold > 90) { calmFold = 180 - calmFold; calmSide = -1; }
+
+  const shift = (elevMils: number) => {
+    const el = elevMils * 360 / mils;
+    const c = azimuthEffectAt(ae, el, calmFold);
+    const calm = { dRange: c.dRange, cross: c.cross * calmSide };
+    const w0 = windOn ? windEffectAt(we!, el, f.h, f.d, wind!.speed) : { along: 0, cross: 0 };
+    const w = { along: w0.along, cross: w0.cross * f.side };
+    return { calm, w };
+  };
+
+  let target = distance;
+  let interp = interpolateTable(pt.ballisticTable, target);
+  if (!interp) return null;
+  for (let i = 0; i < 6; i++) {
+    const { calm, w } = shift(interp.elevation);
+    target = distance - calm.dRange - w.along;
+    interp = interpolateTable(pt.ballisticTable, target);
+    if (!interp) return null;
+  }
+  const { calm, w } = shift(interp.elevation);
+  const toMils = (m: number) => -Math.atan2(m, distance) * mils / (2 * Math.PI);
+  const windAz = Math.round(toMils(w.cross));
+  return {
+    interp,
+    azDelta: Math.round(toMils(calm.cross + w.cross)),
+    windAzDelta: windOn ? windAz : undefined,
+    windRangeDelta: windOn ? Math.round(-w.along) : undefined,
   };
 }
 
@@ -470,13 +629,15 @@ export function calculateFireSolution(
           (distance < chosen.minRange || distance > chosen.maxRange)) {
         const reachable = group.charges
           .filter(c => distance >= c.minRange && distance <= c.maxRange)
-          .map(c => c.charge);
+          .map(c => formatCharge(weapon, c.charge));
+        const chargeName = getChargeName(weapon);
+        const chosenLabel = formatCharge(weapon, chosen.charge);
         const hint = reachable.length
-          ? `достают: ${reachable.join(', ')}`
-          : `диап. заряда ${chosen.charge}: ${chosen.minRange}–${chosen.maxRange}`;
+          ? `подходят: ${reachable.join(', ')}`
+          : `диап. ${chosenLabel}: ${chosen.minRange}–${chosen.maxRange}`;
         return {
           distance, azimuthMils, status: 'out_of_range',
-          message: `Заряд ${chosen.charge} не достаёт • ${Math.round(distance)} м (${hint})`,
+          message: `${chargeName} ${chosenLabel} не подходит • ${Math.round(distance)} м (${hint})`,
         };
       }
 
@@ -527,7 +688,17 @@ export function calculateFireSolution(
       let azDelta: number | undefined;
       let rangeDelta: number | undefined;
 
-      if (wind && wind.speed > 0 && weapon.supportsWindCorrection !== false) {
+      const rocket = solveRocket(
+        pt, azimuthDeg, distance, mils,
+        wind && weapon.supportsWindCorrection !== false ? wind : undefined,
+      );
+      if (rocket) {
+        // BM-21: direction- and wind-dependent flight measured on the server stand.
+        interp = rocket.interp;
+        az = ((azimuthMils + rocket.azDelta) % mils + mils) % mils;
+        azDelta = rocket.windAzDelta;
+        rangeDelta = rocket.windRangeDelta;
+      } else if (wind && wind.speed > 0 && weapon.supportsWindCorrection !== false) {
         const wc = windCorrectionFromTable(
           pt.ballisticTable, azimuthDeg, distance, wind.speed, wind.dir,
         );

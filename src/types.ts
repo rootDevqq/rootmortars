@@ -9,8 +9,10 @@ export interface RangeTableEntry {
   elevation: number;
   tof: number | null;
   dElev?: number | null;
-  windCross?: number | null;
-  windLong?: number | null;
+  windCross?: number | null;       // mils per 10 m/s crosswind (linear part)
+  windLong?: number | null;        // m range shortfall per 10 m/s headwind
+  windCross2?: number | null;      // mils per (10 m/s)², sign follows the wind (BM-21 stand data)
+  windCrossRange?: number | null;  // m range change per (10 m/s crosswind)², negative = falls short
   angleOfImpact?: number | null;
 }
 
@@ -41,6 +43,32 @@ export interface ProjectileType {
   minRange: number;
   maxRange: number;
   ballisticTable: RangeTableEntry[];
+  azimuthEffect?: AzimuthEffect;
+  windEffect?: WindEffect;
+}
+
+// Measured impact shift caused by wind (BM-21 on the server stand). Indexed by
+// launch elevation × heading folded to 0..180° (mirror about map north) × direction the wind blows TO
+// (deg, relative to map north, after the same fold). Shift for speed W:
+// along1·(W/10) + along2·(W/10)², same for cross. + = longer / right.
+export interface WindEffect {
+  elevations: number[];
+  headings: number[];
+  windTo: number[];
+  along1: number[][][];     // [elevation][heading][windTo] m
+  along2: number[][][];
+  cross1: number[][][];
+  cross2: number[][][];
+}
+
+// Range/lateral change that depends on the map direction of fire (BM-21 rockets:
+// the engine's missile physics is not the same along world X and Z). Grid of
+// launch elevations × azimuths folded to 0..90° from map north.
+export interface AzimuthEffect {
+  azimuths: number[];       // deg, 0 = north/south, 90 = east/west
+  elevations: number[];     // deg launch elevation
+  dRange: number[][];       // [elevation][azimuth] m vs north
+  cross: number[][];        // [elevation][azimuth] m, + = right, for azimuth 0..90
 }
 
 export interface WeaponSystem {
@@ -51,7 +79,12 @@ export interface WeaponSystem {
   milsPerCircle?: number;      // mortars
   milSystem?: MilSystem;       // howitzers / mlrs
   usesHeightCorrection?: boolean;
-  hasCharges?: boolean;        // howitzer with selectable powder charges (M777)
+  hasCharges?: boolean;        // howitzer with selectable powder charges (M777) or MLRS brake rings
+  // Optional display names for charge levels — e.g. BM-21 brake rings:
+  // chargeName "ТК", chargeLabels { 1: "БТК", 2: "МТК", 3: "БЕЗ" }.
+  chargeName?: string;
+  chargeLabels?: Record<string, string>;
+  chargeTitles?: Record<string, string>;
   supportsWindCorrection?: boolean;
   ammoAliases?: Array<{
     id: string;
