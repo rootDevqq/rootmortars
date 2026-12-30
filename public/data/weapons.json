@@ -14363,7 +14363,7 @@
     },
     {
       "id": "TF_BM21",
-      "name": "Tactical Flava BM-21 Grad 122mm (сервер)",
+      "name": "Tactical Flava BM-21 Grad 122mm MLRS",
       "caliber": 122,
       "systemType": "mlrs",
       "milSystem": {

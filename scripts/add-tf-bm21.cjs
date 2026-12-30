@@ -271,7 +271,7 @@ for (const rocket of ROCKETS) {
 
 const weapon = {
   id: 'TF_BM21',
-  name: 'Tactical Flava BM-21 Grad 122mm (сервер)',
+  name: 'Tactical Flava BM-21 Grad 122mm MLRS',
   caliber: 122,
   systemType: 'mlrs',
   milSystem: { name: 'WP', milsPerCircle: MILS, milsPerDegree: round(MILS / 360, 4) },
